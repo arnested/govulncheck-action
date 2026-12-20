@@ -73,7 +73,20 @@ runs:
         GO_PACKAGE: ${{ inputs.go-package }}
     - if: inputs.output-file != ''
       name: Run govulncheck and save to file
-      run: govulncheck -C "$WORK_DIR" -format "$OUTPUT_FORMAT" "$GO_PACKAGE" | jq '(.runs[].tool.driver.rules[]?.properties.tags)? |= unique'  > "$OUTPUT_FILE"
+      # The jq filter removes duplicate items that govulncheck can emit in
+      # SARIF arrays where the schema requires unique items. Without it,
+      # github/codeql-action/upload-sarif rejects the file.
+      #
+      # - rule tags are sorted and deduplicated.
+      # - result stacks are deduplicated, keeping the first occurrence of
+      #   each stack, so the original order is preserved.
+      run: |
+        govulncheck -C "$WORK_DIR" -format "$OUTPUT_FORMAT" "$GO_PACKAGE" \
+          | jq '
+              (.runs[].tool.driver.rules[]?.properties.tags)? |= unique
+              | (.runs[].results[]? | select(.stacks != null) | .stacks) |=
+                  reduce .[] as $s ([]; if any(.[]; . == $s) then . else . + [$s] end)
+            ' > "$OUTPUT_FILE"
       shell: bash
       env:
         WORK_DIR: ${{ inputs.work-dir }}
